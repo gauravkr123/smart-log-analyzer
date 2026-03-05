@@ -1,0 +1,1867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Log Compare</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <div class="app-header">
+      <h1>Log Compare</h1>
+      <div class="header-actions">
+        <button class="btn btn-sm" id="btnTheme" title="Toggle dark/light mode">Theme</button>
+      </div>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="toolbar" id="toolbar">
+      <div class="toolbar-group">
+        <button class="btn" id="btnOpenA">Open File A</button>
+        <button class="btn" id="btnOpenB">Open File B</button>
+      </div>
+
+      <div class="toolbar-separator"></div>
+
+      <div class="toolbar-group">
+        <div class="search-box">
+          <input type="text" id="searchInput" placeholder="Search (regex)" spellcheck="false">
+          <span class="search-info" id="searchInfo"></span>
+        </div>
+        <button class="btn btn-sm" id="btnSearchPrev" title="Previous match (Shift+F3)">Prev</button>
+        <button class="btn btn-sm" id="btnSearchNext" title="Next match (F3)">Next</button>
+        <button class="btn btn-sm" id="btnRegex" title="Toggle regex mode">.*</button>
+        <button class="btn btn-sm" id="btnCase" title="Toggle case sensitivity">Aa</button>
+      </div>
+
+      <div class="toolbar-separator"></div>
+
+      <div class="toolbar-group">
+        <button class="btn btn-sm level-btn error active" id="lvlError" data-level="error">ERR</button>
+        <button class="btn btn-sm level-btn warn active" id="lvlWarn" data-level="warn">WARN</button>
+        <button class="btn btn-sm level-btn info active" id="lvlInfo" data-level="info">INFO</button>
+        <button class="btn btn-sm level-btn debug active" id="lvlDebug" data-level="debug">DBG</button>
+        <button class="btn btn-sm level-btn trace active" id="lvlTrace" data-level="trace">TRACE</button>
+      </div>
+
+      <div class="toolbar-separator"></div>
+
+      <div class="toolbar-group">
+        <button class="btn btn-sm" id="btnDiffsOnly" title="Show only lines with differences">Diffs Only</button>
+        <select class="btn btn-sm" id="alignMode" title="Alignment mode">
+          <option value="line">Line-locked</option>
+          <option value="diff" selected>Diff-aligned</option>
+          <option value="time">Time-correlated</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Compare Panels -->
+    <div class="compare-container" id="compareContainer">
+      <div class="log-panel" id="panelA">
+        <div class="panel-head">
+          <span class="file-name" id="fileNameA">No file loaded</span>
+          <span class="file-stats" id="fileStatsA"></span>
+        </div>
+        <div class="drop-zone" id="dropZoneA">
+          <div class="drop-zone-content">
+            <div class="icon">A</div>
+            <div class="label">Drop log file here</div>
+            <div class="hint">or use "Open File A" button</div>
+          </div>
+        </div>
+        <div class="scroll-container" id="scrollA" style="display:none">
+          <div class="scroll-spacer" id="spacerA"></div>
+          <div class="scroll-canvas" id="canvasA"></div>
+        </div>
+      </div>
+
+      <div class="minimap" id="minimap" title="Click to navigate">
+        <div class="minimap-viewport" id="minimapViewport"></div>
+      </div>
+
+      <div class="log-panel" id="panelB">
+        <div class="panel-head">
+          <span class="file-name" id="fileNameB">No file loaded</span>
+          <span class="file-stats" id="fileStatsB"></span>
+        </div>
+        <div class="drop-zone" id="dropZoneB">
+          <div class="drop-zone-content">
+            <div class="icon">B</div>
+            <div class="label">Drop log file here</div>
+            <div class="hint">or use "Open File B" button</div>
+          </div>
+        </div>
+        <div class="scroll-container" id="scrollB" style="display:none">
+          <div class="scroll-spacer" id="spacerB"></div>
+          <div class="scroll-canvas" id="canvasB"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Diff Navigation -->
+    <div class="diff-nav" id="diffNav">
+      <div class="diff-stats" id="diffStats">
+        <span class="diff-stat"><span class="dot add"></span> <span id="addCount">0</span> added</span>
+        <span class="diff-stat"><span class="dot remove"></span> <span id="removeCount">0</span> removed</span>
+        <span class="diff-stat"><span class="dot change"></span> <span id="changeCount">0</span> changed</span>
+      </div>
+      <div class="nav-buttons">
+        <button class="btn btn-sm" id="btnPrevDiff" title="Previous diff region">Prev Diff</button>
+        <button class="btn btn-sm" id="btnNextDiff" title="Next diff region">Next Diff</button>
+      </div>
+    </div>
+
+    <!-- Status Bar -->
+    <div class="status-bar" id="statusBar">
+      <div class="status-section" id="statusLeft">Ready</div>
+      <div class="status-section" id="statusRight"></div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div class="overlay hidden" id="overlay">
+    <div class="overlay-content">
+      <div class="spinner"></div>
+      <div id="overlayMsg">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Go to Line Dialog -->
+  <div class="goto-dialog hidden" id="gotoDialog">
+    <input type="text" id="gotoInput" placeholder="Line number">
+    <button class="btn btn-sm primary" id="gotoBtn">Go</button>
+  </div>
+
+  <script>
+// Auto-bundled for web deployment — do not edit
+(function() {
+"use strict";
+
+// ---- js/utils.js ----
+/** DOM selector shorthand */
+const $ = (id) => document.getElementById(id);
+
+/** HTML escape */
+function esc(s) {
+  const el = document.createElement('span');
+  el.textContent = s;
+  return el.innerHTML;
+}
+
+/** Debounce function */
+function debounce(fn, ms) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+/** Format bytes to human readable */
+function formatBytes(bytes) {
+  if (bytes === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  return (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0) + ' ' + units[i];
+}
+
+/** Format number with commas */
+function formatNumber(n) {
+  return n.toLocaleString();
+}
+
+/** Create an element with attributes and children */
+function el(tag, attrs = {}, ...children) {
+  const elem = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'className') elem.className = v;
+    else if (k === 'textContent') elem.textContent = v;
+    else if (k.startsWith('on')) elem.addEventListener(k.slice(2).toLowerCase(), v);
+    else elem.setAttribute(k, v);
+  }
+  for (const child of children) {
+    if (typeof child === 'string') elem.appendChild(document.createTextNode(child));
+    else if (child) elem.appendChild(child);
+  }
+  return elem;
+}
+
+// ---- js/theme.js ----
+const STORAGE_KEY = 'log-compare-theme';
+
+function initTheme() {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+    document.documentElement.classList.add('dark');
+  }
+}
+
+function toggleTheme() {
+  const html = document.documentElement;
+  html.classList.toggle('dark');
+  localStorage.setItem(STORAGE_KEY, html.classList.contains('dark') ? 'dark' : 'light');
+}
+
+// ---- js/virtual-scroll.js ----
+/**
+ * Virtual scroll engine — renders only visible rows in the viewport.
+ * Handles 1M+ rows by keeping ~80 DOM nodes at any time.
+ */
+
+const ROW_H = 22; // matches line-height in CSS
+const BUFFER = 10; // extra rows above/below viewport
+
+class VirtualScroll {
+  /**
+   * @param {HTMLElement} container - The scroll-container element
+   * @param {HTMLElement} spacer - The scroll-spacer element
+   * @param {HTMLElement} canvas - The scroll-canvas element
+   * @param {Object} opts
+   * @param {() => number} opts.getRowCount - Total number of rows
+   * @param {(index: number) => string} opts.renderRow - Returns HTML for a row
+   * @param {(start: number, end: number) => void} [opts.onVisibleRangeChange] - Called when visible range changes
+   */
+  constructor(container, spacer, canvas, opts) {
+    this.container = container;
+    this.spacer = spacer;
+    this.canvas = canvas;
+    this.getRowCount = opts.getRowCount;
+    this.renderRow = opts.renderRow;
+    this.onVisibleRangeChange = opts.onVisibleRangeChange || null;
+
+    this._lastStart = -1;
+    this._lastEnd = -1;
+    this._rafId = null;
+
+    this._onScroll = this._onScroll.bind(this);
+    this.container.addEventListener('scroll', this._onScroll, { passive: true });
+
+    // Also handle resize
+    this._resizeObserver = new ResizeObserver(() => this.render());
+    this._resizeObserver.observe(this.container);
+  }
+
+  _onScroll() {
+    if (this._rafId) return;
+    this._rafId = requestAnimationFrame(() => {
+      this._rafId = null;
+      this.render();
+    });
+  }
+
+  render() {
+    const totalRows = this.getRowCount();
+    const totalHeight = totalRows * ROW_H;
+    this.spacer.style.height = totalHeight + 'px';
+
+    const scrollTop = this.container.scrollTop;
+    const viewH = this.container.clientHeight;
+
+    let startIdx = Math.floor(scrollTop / ROW_H) - BUFFER;
+    let endIdx = Math.ceil((scrollTop + viewH) / ROW_H) + BUFFER;
+    startIdx = Math.max(0, startIdx);
+    endIdx = Math.min(totalRows, endIdx);
+
+    // Skip re-render if same range
+    if (startIdx === this._lastStart && endIdx === this._lastEnd) return;
+    this._lastStart = startIdx;
+    this._lastEnd = endIdx;
+
+    // Position canvas
+    this.canvas.style.top = (startIdx * ROW_H) + 'px';
+
+    // Build HTML for visible rows
+    let html = '';
+    for (let i = startIdx; i < endIdx; i++) {
+      html += this.renderRow(i);
+    }
+    this.canvas.innerHTML = html;
+
+    // Notify about visible range
+    if (this.onVisibleRangeChange) {
+      const visStart = Math.max(0, Math.floor(scrollTop / ROW_H));
+      const visEnd = Math.min(totalRows, Math.ceil((scrollTop + viewH) / ROW_H));
+      this.onVisibleRangeChange(visStart, visEnd);
+    }
+  }
+
+  /** Scroll to make a specific row visible (centered) */
+  scrollToRow(index) {
+    const viewH = this.container.clientHeight;
+    const targetTop = index * ROW_H - viewH / 2 + ROW_H / 2;
+    this.container.scrollTop = Math.max(0, targetTop);
+  }
+
+  /** Force re-render (e.g. after data change) */
+  invalidate() {
+    this._lastStart = -1;
+    this._lastEnd = -1;
+    this.render();
+  }
+
+  /** Get current scroll position as row index */
+  getScrollRow() {
+    return Math.floor(this.container.scrollTop / ROW_H);
+  }
+
+  /** Set scroll to match a row index (used for sync) */
+  setScrollRow(row) {
+    this.container.scrollTop = row * ROW_H;
+  }
+
+  /** Get total height per row (for external calculations) */
+  static get ROW_HEIGHT() {
+    return ROW_H;
+  }
+
+  destroy() {
+    this.container.removeEventListener('scroll', this._onScroll);
+    this._resizeObserver.disconnect();
+    if (this._rafId) cancelAnimationFrame(this._rafId);
+  }
+}
+
+// ---- js/web-file-adapter.js ----
+/**
+ * Web File Adapter — provides the same API as Electron's preload bridge
+ * but uses browser File API. Enables the app to run on GitHub Pages.
+ *
+ * Uses File.slice() for random access to support large files without
+ * loading everything into memory.
+ */
+
+const CHUNK_SIZE = 64 * 1024;
+
+const openFiles = new Map();
+let nextFileId = 1;
+
+// Timestamp patterns (same as main/timestamp-parser.js)
+const TIMESTAMP_PATTERNS = [
+  { name: 'iso8601tz',  regex: /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))/ },
+  { name: 'iso8601',    regex: /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)/ },
+  { name: 'iso8601sp',  regex: /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)/ },
+  { name: 'clf',        regex: /\[(\d{2}\/\w{3}\/\d{4}:\d{2}:\d{2}:\d{2}\s[+-]\d{4})\]/ },
+  { name: 'syslog',     regex: /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})/ },
+  { name: 'epoch_ms',   regex: /\b(1[4-9]\d{11})\b/ },
+  { name: 'epoch_s',    regex: /\b(1[4-9]\d{8})\b/ },
+];
+
+/**
+ * Index a browser File object — stream through it and build line byte offsets.
+ */
+async function indexFile(file) {
+  const fileSize = file.size;
+  const estimatedLines = Math.max(Math.ceil(fileSize / 80), 1000);
+  let offsets = new Uint32Array(estimatedLines);
+  let lineCount = 0;
+  const sampleLines = [];
+  const SAMPLE_MAX = 50;
+
+  offsets[lineCount++] = 0;
+
+  const reader = file.stream().getReader();
+  const decoder = new TextDecoder();
+  let bytePos = 0;
+  let residualText = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    // Scan for newlines in the raw bytes
+    for (let i = 0; i < value.length; i++) {
+      if (value[i] === 0x0a) {
+        const nextLineOffset = bytePos + i + 1;
+        if (nextLineOffset < fileSize) {
+          if (lineCount >= offsets.length) {
+            const newOffsets = new Uint32Array(offsets.length * 2);
+            newOffsets.set(offsets);
+            offsets = newOffsets;
+          }
+          offsets[lineCount++] = nextLineOffset;
+        }
+      }
+    }
+
+    // Decode text for sampling
+    if (sampleLines.length < SAMPLE_MAX) {
+      const text = residualText + decoder.decode(value, { stream: true });
+      const lines = text.split('\n');
+      residualText = lines.pop() || '';
+      for (const line of lines) {
+        if (sampleLines.length >= SAMPLE_MAX) break;
+        const trimmed = line.trim();
+        if (trimmed.length > 0) sampleLines.push(trimmed);
+      }
+    }
+
+    bytePos += value.length;
+  }
+
+  // Last residual line
+  if (residualText.trim().length > 0 && sampleLines.length < SAMPLE_MAX) {
+    sampleLines.push(residualText.trim());
+  }
+
+  // Trim offsets
+  const trimmed = new Uint32Array(lineCount);
+  trimmed.set(offsets.subarray(0, lineCount));
+
+  // Detect format
+  let detectedFormat = 'plain';
+  let jsonCount = 0;
+  for (const line of sampleLines.slice(0, 20)) {
+    try { JSON.parse(line); jsonCount++; } catch {}
+  }
+  if (jsonCount >= Math.min(sampleLines.length, 20) * 0.8) {
+    detectedFormat = 'jsonl';
+  }
+
+  // Detect timestamp pattern
+  let timestampPatternName = null;
+  let bestCount = 0;
+  for (const pat of TIMESTAMP_PATTERNS) {
+    let count = 0;
+    for (const line of sampleLines) {
+      if (pat.regex.test(line)) count++;
+    }
+    if (count > bestCount) {
+      bestCount = count;
+      timestampPatternName = pat.name;
+    }
+  }
+  if (bestCount < sampleLines.length * 0.4) timestampPatternName = null;
+
+  return {
+    file,
+    totalLines: lineCount,
+    lineOffsets: trimmed,
+    fileSize,
+    detectedFormat,
+    timestampPatternName,
+    sampleLines,
+  };
+}
+
+/**
+ * Read a range of lines from a File using byte offsets.
+ */
+async function readLineRange(fi, startLine, endLine) {
+  startLine = Math.max(0, startLine);
+  endLine = Math.min(fi.totalLines, endLine);
+  if (startLine >= endLine) return [];
+
+  const startByte = fi.lineOffsets[startLine];
+  const endByte = endLine < fi.totalLines ? fi.lineOffsets[endLine] : fi.fileSize;
+
+  const blob = fi.file.slice(startByte, endByte);
+  const text = await blob.text();
+  const lines = text.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+/**
+ * Search file for regex matches — streams through file in chunks.
+ */
+async function searchFile(fi, pattern, flags) {
+  let regex;
+  try { regex = new RegExp(pattern, flags || 'i'); } catch { return []; }
+
+  const results = [];
+  const MAX_RESULTS = 10000;
+  const BATCH = 2000;
+
+  for (let start = 0; start < fi.totalLines; start += BATCH) {
+    const end = Math.min(start + BATCH, fi.totalLines);
+    const lines = await readLineRange(fi, start, end);
+    for (let i = 0; i < lines.length; i++) {
+      if (regex.test(lines[i])) {
+        results.push(start + i);
+        if (results.length >= MAX_RESULTS) return results;
+      }
+      regex.lastIndex = 0;
+    }
+  }
+  return results;
+}
+
+/**
+ * Prompt user with a file picker and return the selected file handle.
+ */
+function pickFile() {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.log,.txt,.json,.jsonl,.out,.err,*/*';
+    let resolved = false;
+    const done = (file) => {
+      if (resolved) return;
+      resolved = true;
+      resolve(file);
+    };
+    input.addEventListener('change', () => done(input.files[0] || null));
+    input.addEventListener('cancel', () => done(null));
+    input.click();
+    // Fallback: browsers that don't fire 'cancel' on dismiss.
+    // Wait for focus to return to the window, then give the 'change'
+    // event enough time to fire before resolving with null.
+    window.addEventListener('focus', () => {
+      setTimeout(() => done(null), 1000);
+    }, { once: true });
+  });
+}
+
+/**
+ * Install the web adapter as window.logCompare (same interface as Electron preload).
+ */
+function installWebAdapter() {
+  if (window.logCompare) return; // Electron preload already set it
+
+  window.logCompare = {
+    async openFile(_panel) {
+      const file = await pickFile();
+      if (!file) return null;
+      return this.openFilePath(file);
+    },
+
+    async openFilePath(fileOrPath) {
+      // In browser mode, this receives a File object (from drop or picker)
+      const file = (fileOrPath instanceof File) ? fileOrPath : null;
+      if (!file) return null;
+
+      const fi = await indexFile(file);
+      const fileId = nextFileId++;
+      openFiles.set(fileId, fi);
+
+      return {
+        fileId,
+        filePath: file.name,
+        fileName: file.name,
+        totalLines: fi.totalLines,
+        fileSize: fi.fileSize,
+        detectedFormat: fi.detectedFormat,
+        hasTimestamps: fi.timestampPatternName !== null,
+        timestampPatternName: fi.timestampPatternName,
+        sampleLines: fi.sampleLines.slice(0, 5),
+      };
+    },
+
+    async getLineRange(fileId, start, end) {
+      const fi = openFiles.get(fileId);
+      if (!fi) throw new Error(`File ${fileId} not open`);
+      return readLineRange(fi, start, end);
+    },
+
+    async getFileStats(fileId) {
+      const fi = openFiles.get(fileId);
+      if (!fi) throw new Error(`File ${fileId} not open`);
+      return {
+        fileId,
+        filePath: fi.file.name,
+        fileName: fi.file.name,
+        totalLines: fi.totalLines,
+        fileSize: fi.fileSize,
+        detectedFormat: fi.detectedFormat,
+        hasTimestamps: fi.timestampPatternName !== null,
+        timestampPatternName: fi.timestampPatternName,
+      };
+    },
+
+    async searchLines(fileId, pattern, flags) {
+      const fi = openFiles.get(fileId);
+      if (!fi) throw new Error(`File ${fileId} not open`);
+      return searchFile(fi, pattern, flags);
+    },
+
+    async closeFile(fileId) {
+      openFiles.delete(fileId);
+      return true;
+    },
+
+    async closeAll() {
+      openFiles.clear();
+      return true;
+    },
+
+    // Menu callbacks — no-ops in browser (no native menu)
+    onMenuOpenFile() {},
+    onMenuCloseFiles() {},
+    onMenuFind() {},
+    onMenuGotoLine() {},
+    onMenuToggleTheme() {},
+  };
+}
+
+// ---- js/log-panel.js ----
+/**
+ * LogPanel — manages a single log file's display with virtual scrolling
+ * and an LRU line cache for efficient large file viewing.
+ */
+
+
+
+const CACHE_MAX = 5000;
+const FETCH_AHEAD = 200; // prefetch this many lines around viewport
+
+class LogPanel {
+  /**
+   * @param {'A'|'B'} side
+   * @param {Object} elements - DOM element references
+   */
+  constructor(side, elements) {
+    this.side = side;
+    this.els = elements; // { panel, head, fileName, fileStats, dropZone, scrollContainer, spacer, canvas }
+    this.fileId = null;
+    this.fileInfo = null;
+    this.totalLines = 0;
+
+    this._lineCache = new Map();
+    this._pendingFetch = null;
+    this._vs = null;
+
+    // Diff state (set externally by side-by-side coordinator)
+    this.alignmentMap = null; // visualRow -> { lineNum, diffType }
+    this.totalVisualRows = 0;
+
+    // Search state
+    this.searchMatches = new Set();
+    this.currentMatch = -1;
+    this.searchRegex = null;
+
+    // Filter state
+    this.filteredIndices = null; // null = no filter, array = filtered line indices
+
+    this._setupDropZone();
+  }
+
+  _setupDropZone() {
+    const dz = this.els.dropZone;
+    dz.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dz.classList.add('drag-over');
+    });
+    dz.addEventListener('dragleave', () => {
+      dz.classList.remove('drag-over');
+    });
+    dz.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.remove('drag-over');
+      const file = e.dataTransfer.files[0];
+      if (file) {
+        // In Electron, file.path gives the filesystem path; in browser, pass the File object directly
+        const fileRef = file.path ? file.path : file;
+        await this.loadFilePath(fileRef);
+      }
+    });
+  }
+
+  async openFile() {
+    const result = await window.logCompare.openFile(this.side);
+    if (!result) return null;
+    return this._onFileOpened(result);
+  }
+
+  async loadFilePath(filePath) {
+    const result = await window.logCompare.openFilePath(filePath);
+    if (!result) return null;
+    return this._onFileOpened(result);
+  }
+
+  _onFileOpened(result) {
+    // Close previous
+    if (this.fileId) {
+      window.logCompare.closeFile(this.fileId);
+      this._lineCache.clear();
+    }
+
+    this.fileId = result.fileId;
+    this.fileInfo = result;
+    this.totalLines = result.totalLines;
+    this.totalVisualRows = result.totalLines;
+    this.alignmentMap = null;
+    this.filteredIndices = null;
+
+    // Update header
+    this.els.fileName.textContent = result.fileName;
+    this.els.fileStats.textContent = `${formatNumber(result.totalLines)} lines | ${formatBytes(result.fileSize)} | ${result.detectedFormat}`;
+
+    // Show scroll, hide drop zone
+    this.els.dropZone.style.display = 'none';
+    this.els.scrollContainer.style.display = '';
+
+    // Create virtual scroll
+    if (this._vs) this._vs.destroy();
+    this._vs = new VirtualScroll(
+      this.els.scrollContainer,
+      this.els.spacer,
+      this.els.canvas,
+      {
+        getRowCount: () => this.totalVisualRows,
+        renderRow: (i) => this._renderRow(i),
+        onVisibleRangeChange: (start, end) => this._onVisibleRange(start, end),
+      }
+    );
+    this._vs.render();
+
+    return result;
+  }
+
+  _renderRow(visualIdx) {
+    // Determine actual line number from visual index
+    let lineNum, diffType;
+    if (this.alignmentMap) {
+      const entry = this.alignmentMap[visualIdx];
+      if (!entry) return '<div class="log-row blank"><div class="gutter"></div><div class="diff-marker"></div><div class="line-content"></div></div>';
+      lineNum = entry.lineNum;
+      diffType = entry.diffType || '';
+    } else if (this.filteredIndices) {
+      lineNum = this.filteredIndices[visualIdx];
+      diffType = '';
+    } else {
+      lineNum = visualIdx;
+      diffType = '';
+    }
+
+    if (lineNum == null || lineNum < 0) {
+      return `<div class="log-row blank"><div class="gutter"></div><div class="diff-marker">${diffType === 'added' ? '+' : diffType === 'removed' ? '-' : ''}</div><div class="line-content"></div></div>`;
+    }
+
+    const line = this._lineCache.get(lineNum);
+    if (line === undefined) {
+      // Not cached yet — show placeholder
+      return `<div class="log-row ${esc(diffType)}"><div class="gutter">${lineNum + 1}</div><div class="diff-marker">${this._diffMarker(diffType)}</div><div class="line-content" style="color:var(--text-muted)">...</div></div>`;
+    }
+
+    let content = esc(line);
+
+    // Highlight search matches
+    if (this.searchRegex) {
+      content = content.replace(this.searchRegex, (m) => {
+        return `<mark>${m}</mark>`;
+      });
+    }
+
+    // Colorize log levels
+    content = content
+      .replace(/\b(ERROR|ERR|FATAL|CRITICAL)\b/g, '<span class="log-level-error">$1</span>')
+      .replace(/\b(WARN(?:ING)?)\b/g, '<span class="log-level-warn">$1</span>')
+      .replace(/\b(INFO)\b/g, '<span class="log-level-info">$1</span>')
+      .replace(/\b(DEBUG|DBG)\b/g, '<span class="log-level-debug">$1</span>')
+      .replace(/\b(TRACE|VERBOSE)\b/g, '<span class="log-level-trace">$1</span>');
+
+    return `<div class="log-row ${esc(diffType)}"><div class="gutter">${lineNum + 1}</div><div class="diff-marker">${this._diffMarker(diffType)}</div><div class="line-content">${content}</div></div>`;
+  }
+
+  _diffMarker(type) {
+    switch (type) {
+      case 'added': return '+';
+      case 'removed': return '-';
+      case 'changed': return '~';
+      default: return '';
+    }
+  }
+
+  async _onVisibleRange(start, end) {
+    if (!this.fileId) return;
+
+    // Determine actual line range to fetch
+    let lineStart, lineEnd;
+    if (this.alignmentMap) {
+      // Find min/max actual line numbers in visible range
+      lineStart = Infinity;
+      lineEnd = -Infinity;
+      for (let i = start; i < end; i++) {
+        const entry = this.alignmentMap[i];
+        if (entry && entry.lineNum != null && entry.lineNum >= 0) {
+          lineStart = Math.min(lineStart, entry.lineNum);
+          lineEnd = Math.max(lineEnd, entry.lineNum);
+        }
+      }
+      if (lineStart === Infinity) return;
+      lineEnd += 1;
+    } else if (this.filteredIndices) {
+      const fStart = this.filteredIndices[start] || 0;
+      const fEnd = (this.filteredIndices[end - 1] || 0) + 1;
+      lineStart = fStart;
+      lineEnd = fEnd;
+    } else {
+      lineStart = start;
+      lineEnd = end;
+    }
+
+    // Expand with prefetch
+    lineStart = Math.max(0, lineStart - FETCH_AHEAD);
+    lineEnd = Math.min(this.totalLines, lineEnd + FETCH_AHEAD);
+
+    // Check what we need
+    const needed = [];
+    for (let i = lineStart; i < lineEnd; i++) {
+      if (!this._lineCache.has(i)) needed.push(i);
+    }
+
+    if (needed.length === 0) return;
+
+    // Fetch in one range (from min to max needed)
+    const fetchStart = needed[0];
+    const fetchEnd = needed[needed.length - 1] + 1;
+
+    try {
+      const lines = await window.logCompare.getLineRange(this.fileId, fetchStart, fetchEnd);
+      for (let i = 0; i < lines.length; i++) {
+        this._lineCache.set(fetchStart + i, lines[i]);
+      }
+
+      // Evict old entries if cache too large
+      if (this._lineCache.size > CACHE_MAX) {
+        const excess = this._lineCache.size - CACHE_MAX;
+        const iter = this._lineCache.keys();
+        for (let i = 0; i < excess; i++) {
+          this._lineCache.delete(iter.next().value);
+        }
+      }
+
+      // Re-render to replace placeholders
+      if (this._vs) this._vs.invalidate();
+    } catch (err) {
+      console.error(`Failed to fetch lines ${fetchStart}-${fetchEnd}:`, err);
+    }
+  }
+
+  /** Set alignment map from diff coordinator */
+  setAlignmentMap(map) {
+    this.alignmentMap = map;
+    this.totalVisualRows = map ? map.length : this.totalLines;
+    if (this._vs) this._vs.invalidate();
+  }
+
+  /** Set filtered indices */
+  setFilteredIndices(indices) {
+    this.filteredIndices = indices;
+    this.totalVisualRows = indices ? indices.length : (this.alignmentMap ? this.alignmentMap.length : this.totalLines);
+    if (this._vs) this._vs.invalidate();
+  }
+
+  /** Update search highlight */
+  setSearchHighlight(regex) {
+    this.searchRegex = regex;
+    if (this._vs) this._vs.invalidate();
+  }
+
+  /** Scroll to a specific line */
+  scrollToLine(lineNum) {
+    if (!this._vs) return;
+    if (this.alignmentMap) {
+      const idx = this.alignmentMap.findIndex(e => e && e.lineNum === lineNum);
+      if (idx >= 0) this._vs.scrollToRow(idx);
+    } else {
+      this._vs.scrollToRow(lineNum);
+    }
+  }
+
+  /** Get VirtualScroll instance for sync */
+  getVirtualScroll() {
+    return this._vs;
+  }
+
+  /** Check if file is loaded */
+  isLoaded() {
+    return this.fileId != null;
+  }
+
+  /** Close file and reset */
+  close() {
+    if (this.fileId) {
+      window.logCompare.closeFile(this.fileId);
+    }
+    this.fileId = null;
+    this.fileInfo = null;
+    this.totalLines = 0;
+    this.totalVisualRows = 0;
+    this._lineCache.clear();
+    this.alignmentMap = null;
+    this.filteredIndices = null;
+
+    if (this._vs) {
+      this._vs.destroy();
+      this._vs = null;
+    }
+
+    this.els.fileName.textContent = 'No file loaded';
+    this.els.fileStats.textContent = '';
+    this.els.dropZone.style.display = '';
+    this.els.scrollContainer.style.display = 'none';
+  }
+}
+
+// ---- js/side-by-side.js ----
+/**
+ * Side-by-side coordinator — manages two LogPanels with synchronized
+ * scrolling, diff alignment, and coordination between panels.
+ */
+
+
+
+let panelA, panelB;
+let syncScroll = true;
+let isSyncing = false;
+let diffRegions = []; // { startA, endA, startB, endB, type }[]
+let currentDiffIdx = -1;
+let alignmentMode = 'diff'; // 'line' | 'diff' | 'time'
+
+// Callbacks for external modules
+let onBothLoaded = null;
+let onDiffNavigate = null;
+
+function initSideBySide(callbacks = {}) {
+  onBothLoaded = callbacks.onBothLoaded || null;
+  onDiffNavigate = callbacks.onDiffNavigate || null;
+
+  panelA = new LogPanel('A', {
+    panel: $('panelA'),
+    head: $('panelA').querySelector('.panel-head'),
+    fileName: $('fileNameA'),
+    fileStats: $('fileStatsA'),
+    dropZone: $('dropZoneA'),
+    scrollContainer: $('scrollA'),
+    spacer: $('spacerA'),
+    canvas: $('canvasA'),
+  });
+
+  panelB = new LogPanel('B', {
+    panel: $('panelB'),
+    head: $('panelB').querySelector('.panel-head'),
+    fileName: $('fileNameB'),
+    fileStats: $('fileStatsB'),
+    dropZone: $('dropZoneB'),
+    scrollContainer: $('scrollB'),
+    spacer: $('spacerB'),
+    canvas: $('canvasB'),
+  });
+
+  // Setup scroll sync
+  setupScrollSync();
+
+  // Alignment mode selector
+  $('alignMode').addEventListener('change', (e) => {
+    alignmentMode = e.target.value;
+    if (panelA.isLoaded() && panelB.isLoaded()) {
+      recomputeAlignment();
+    }
+  });
+
+  return { panelA, panelB };
+}
+
+function setupScrollSync() {
+  const scrollA = $('scrollA');
+  const scrollB = $('scrollB');
+
+  scrollA.addEventListener('scroll', () => {
+    if (!syncScroll || isSyncing) return;
+    isSyncing = true;
+    scrollB.scrollTop = scrollA.scrollTop;
+    requestAnimationFrame(() => { isSyncing = false; });
+  }, { passive: true });
+
+  scrollB.addEventListener('scroll', () => {
+    if (!syncScroll || isSyncing) return;
+    isSyncing = true;
+    scrollA.scrollTop = scrollB.scrollTop;
+    requestAnimationFrame(() => { isSyncing = false; });
+  }, { passive: true });
+}
+
+async function openFileA() {
+  const result = await panelA.openFile();
+  if (result && panelB.isLoaded()) {
+    onBothLoaded && onBothLoaded();
+  }
+  return result;
+}
+
+async function openFileB() {
+  const result = await panelB.openFile();
+  if (result && panelA.isLoaded()) {
+    onBothLoaded && onBothLoaded();
+  }
+  return result;
+}
+
+async function loadFileA(path) {
+  const result = await panelA.loadFilePath(path);
+  if (result && panelB.isLoaded()) {
+    onBothLoaded && onBothLoaded();
+  }
+  return result;
+}
+
+async function loadFileB(path) {
+  const result = await panelB.loadFilePath(path);
+  if (result && panelA.isLoaded()) {
+    onBothLoaded && onBothLoaded();
+  }
+  return result;
+}
+
+/**
+ * Apply diff results from the diff worker.
+ * @param {Array} diffs - Array of { type, lineA, lineB, count }
+ */
+function applyDiffResults(diffs) {
+  if (alignmentMode === 'line') {
+    // No alignment needed — just color rows
+    applyLineLocked(diffs);
+  } else {
+    // Build alignment maps that insert padding for adds/removes
+    applyDiffAligned(diffs);
+  }
+
+  // Build diff regions for navigation
+  buildDiffRegions(diffs);
+  currentDiffIdx = -1;
+}
+
+function applyLineLocked(diffs) {
+  const mapA = [];
+  const mapB = [];
+
+  for (const d of diffs) {
+    for (let i = 0; i < d.count; i++) {
+      if (d.type === 'equal') {
+        mapA.push({ lineNum: d.lineA + i, diffType: '' });
+        mapB.push({ lineNum: d.lineB + i, diffType: '' });
+      } else if (d.type === 'removed') {
+        mapA.push({ lineNum: d.lineA + i, diffType: 'removed' });
+      } else if (d.type === 'added') {
+        mapB.push({ lineNum: d.lineB + i, diffType: 'added' });
+      } else if (d.type === 'changed') {
+        mapA.push({ lineNum: d.lineA + i, diffType: 'changed' });
+        mapB.push({ lineNum: d.lineB + i, diffType: 'changed' });
+      }
+    }
+  }
+
+  panelA.setAlignmentMap(mapA);
+  panelB.setAlignmentMap(mapB);
+}
+
+function applyDiffAligned(diffs) {
+  const mapA = [];
+  const mapB = [];
+
+  for (const d of diffs) {
+    if (d.type === 'equal') {
+      for (let i = 0; i < d.count; i++) {
+        mapA.push({ lineNum: d.lineA + i, diffType: '' });
+        mapB.push({ lineNum: d.lineB + i, diffType: '' });
+      }
+    } else if (d.type === 'removed') {
+      for (let i = 0; i < d.count; i++) {
+        mapA.push({ lineNum: d.lineA + i, diffType: 'removed' });
+        mapB.push({ lineNum: -1, diffType: 'blank' }); // padding
+      }
+    } else if (d.type === 'added') {
+      for (let i = 0; i < d.count; i++) {
+        mapA.push({ lineNum: -1, diffType: 'blank' }); // padding
+        mapB.push({ lineNum: d.lineB + i, diffType: 'added' });
+      }
+    } else if (d.type === 'changed') {
+      for (let i = 0; i < d.count; i++) {
+        mapA.push({ lineNum: d.lineA + i, diffType: 'changed' });
+        mapB.push({ lineNum: d.lineB + i, diffType: 'changed' });
+      }
+    }
+  }
+
+  panelA.setAlignmentMap(mapA);
+  panelB.setAlignmentMap(mapB);
+}
+
+function buildDiffRegions(diffs) {
+  diffRegions = [];
+  let visualRow = 0;
+
+  for (const d of diffs) {
+    if (d.type !== 'equal') {
+      const rows = d.type === 'changed' ? d.count :
+                   d.type === 'added' ? d.count :
+                   d.type === 'removed' ? d.count : 0;
+      diffRegions.push({
+        visualStart: visualRow,
+        visualEnd: visualRow + rows,
+        type: d.type,
+      });
+    }
+    // In diff-aligned mode, equal = count, removed = count (with blank in B),
+    // added = count (with blank in A), changed = count
+    visualRow += d.count;
+  }
+}
+
+function recomputeAlignment() {
+  // Re-trigger diff if we have results stored
+  // This is handled by app.js re-running diff
+}
+
+/** Navigate to next diff region */
+function nextDiff() {
+  if (diffRegions.length === 0) return;
+  currentDiffIdx = Math.min(currentDiffIdx + 1, diffRegions.length - 1);
+  scrollToDiff(currentDiffIdx);
+}
+
+/** Navigate to previous diff region */
+function prevDiff() {
+  if (diffRegions.length === 0) return;
+  currentDiffIdx = Math.max(currentDiffIdx - 1, 0);
+  scrollToDiff(currentDiffIdx);
+}
+
+function scrollToDiff(idx) {
+  const region = diffRegions[idx];
+  if (!region) return;
+  const vsA = panelA.getVirtualScroll();
+  if (vsA) vsA.scrollToRow(region.visualStart);
+  if (onDiffNavigate) onDiffNavigate(idx, diffRegions.length);
+}
+
+/** Get diff stats */
+function getDiffStats() {
+  let added = 0, removed = 0, changed = 0;
+  for (const r of diffRegions) {
+    if (r.type === 'added') added++;
+    else if (r.type === 'removed') removed++;
+    else if (r.type === 'changed') changed++;
+  }
+  return { added, removed, changed, total: diffRegions.length };
+}
+
+/** Scroll both panels to a line */
+function scrollToLine(lineNum) {
+  panelA.scrollToLine(lineNum);
+}
+
+function getPanels() {
+  return { panelA, panelB };
+}
+
+function closeAll() {
+  panelA.close();
+  panelB.close();
+  diffRegions = [];
+  currentDiffIdx = -1;
+}
+
+// ---- js/search.js ----
+/**
+ * Search module — regex search across log files with match navigation.
+ * Delegates full-file search to main process, cached search to worker.
+ */
+
+
+let searchMatches = { A: [], B: [] }; // line numbers
+let currentMatchIdx = -1;
+let isRegex = true;
+let caseSensitive = false;
+let currentQuery = '';
+let onSearch = null; // callback(query, matches) from app.js
+
+function initSearch(callbacks = {}) {
+  onSearch = callbacks.onSearch || null;
+
+  const input = $('searchInput');
+  const btnRegex = $('btnRegex');
+  const btnCase = $('btnCase');
+  const btnPrev = $('btnSearchPrev');
+  const btnNext = $('btnSearchNext');
+
+  // Regex mode toggle
+  btnRegex.classList.toggle('active', isRegex);
+  btnRegex.addEventListener('click', () => {
+    isRegex = !isRegex;
+    btnRegex.classList.toggle('active', isRegex);
+    if (currentQuery) doSearch();
+  });
+
+  // Case sensitivity toggle
+  btnCase.addEventListener('click', () => {
+    caseSensitive = !caseSensitive;
+    btnCase.classList.toggle('active', caseSensitive);
+    if (currentQuery) doSearch();
+  });
+
+  // Search input with debounce
+  const debouncedSearch = debounce(() => doSearch(), 300);
+  input.addEventListener('input', () => {
+    currentQuery = input.value;
+    debouncedSearch();
+  });
+
+  // Enter key triggers immediate search
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.shiftKey) navigatePrev();
+      else navigateNext();
+    } else if (e.key === 'Escape') {
+      clearSearch();
+      input.blur();
+    }
+  });
+
+  // Navigation buttons
+  btnPrev.addEventListener('click', navigatePrev);
+  btnNext.addEventListener('click', navigateNext);
+
+  // Global keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      if (e.shiftKey) navigatePrev();
+      else navigateNext();
+    }
+  });
+}
+
+async function doSearch() {
+  const query = currentQuery.trim();
+
+  if (!query) {
+    clearSearch();
+    return;
+  }
+
+  // Build the search pattern
+  let pattern;
+  if (isRegex) {
+    pattern = query;
+  } else {
+    pattern = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  const flags = caseSensitive ? 'g' : 'gi';
+
+  if (onSearch) {
+    const results = await onSearch(pattern, flags);
+    searchMatches = results || { A: [], B: [] };
+    currentMatchIdx = searchMatches.A.length + searchMatches.B.length > 0 ? 0 : -1;
+    updateSearchInfo();
+  }
+}
+
+function updateSearchInfo() {
+  const total = searchMatches.A.length + searchMatches.B.length;
+  if (total === 0 && currentQuery) {
+    $('searchInfo').textContent = 'No matches';
+  } else if (total > 0) {
+    $('searchInfo').textContent = `${currentMatchIdx + 1} of ${total}`;
+  } else {
+    $('searchInfo').textContent = '';
+  }
+}
+
+function navigateNext() {
+  const total = searchMatches.A.length + searchMatches.B.length;
+  if (total === 0) return;
+  currentMatchIdx = (currentMatchIdx + 1) % total;
+  updateSearchInfo();
+  scrollToCurrentMatch();
+}
+
+function navigatePrev() {
+  const total = searchMatches.A.length + searchMatches.B.length;
+  if (total === 0) return;
+  currentMatchIdx = (currentMatchIdx - 1 + total) % total;
+  updateSearchInfo();
+  scrollToCurrentMatch();
+}
+
+function scrollToCurrentMatch() {
+  const allMatches = [
+    ...searchMatches.A.map(l => ({ line: l, panel: 'A' })),
+    ...searchMatches.B.map(l => ({ line: l, panel: 'B' })),
+  ].sort((a, b) => a.line - b.line);
+
+  if (currentMatchIdx >= 0 && currentMatchIdx < allMatches.length) {
+    const match = allMatches[currentMatchIdx];
+    document.dispatchEvent(new CustomEvent('search:navigate', {
+      detail: { lineNum: match.line, panel: match.panel }
+    }));
+  }
+}
+
+function clearSearch() {
+  currentQuery = '';
+  $('searchInput').value = '';
+  searchMatches = { A: [], B: [] };
+  currentMatchIdx = -1;
+  $('searchInfo').textContent = '';
+  if (onSearch) onSearch(null, null);
+}
+
+function focusSearch() {
+  $('searchInput').focus();
+  $('searchInput').select();
+}
+
+function getSearchRegex() {
+  if (!currentQuery) return null;
+  try {
+    const pattern = isRegex ? currentQuery : currentQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const flags = caseSensitive ? 'g' : 'gi';
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+}
+
+// ---- js/toolbar.js ----
+/**
+ * Toolbar — file open buttons, log level filters, alignment controls.
+ */
+
+
+const ALL_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'];
+let activeLevels = new Set(ALL_LEVELS);
+let diffsOnly = false;
+let onLevelChange = null;
+let onDiffsOnlyChange = null;
+
+function initToolbar(callbacks = {}) {
+  onLevelChange = callbacks.onLevelChange || null;
+  onDiffsOnlyChange = callbacks.onDiffsOnlyChange || null;
+
+  // Log level toggles
+  for (const level of ALL_LEVELS) {
+    const btn = $(`lvl${level.charAt(0).toUpperCase() + level.slice(1)}`);
+    if (!btn) continue;
+    btn.addEventListener('click', () => {
+      if (activeLevels.has(level)) {
+        activeLevels.delete(level);
+        btn.classList.remove('active');
+      } else {
+        activeLevels.add(level);
+        btn.classList.add('active');
+      }
+      if (onLevelChange) onLevelChange(Array.from(activeLevels));
+    });
+  }
+
+  // Diffs only toggle
+  $('btnDiffsOnly').addEventListener('click', () => {
+    diffsOnly = !diffsOnly;
+    $('btnDiffsOnly').classList.toggle('active', diffsOnly);
+    if (onDiffsOnlyChange) onDiffsOnlyChange(diffsOnly);
+  });
+}
+
+function getActiveLevels() {
+  return Array.from(activeLevels);
+}
+
+function isDiffsOnly() {
+  return diffsOnly;
+}
+
+// ---- js/diff-summary.js ----
+/**
+ * Diff summary — updates diff stats display and provides diff navigation.
+ * Also manages the minimap showing diff locations.
+ */
+
+
+
+let diffEntries = []; // the full run-length encoded diffs
+let totalVisualRows = 0;
+
+function initDiffSummary() {
+  // Minimap click handler
+  $('minimap').addEventListener('click', (e) => {
+    if (totalVisualRows === 0) return;
+    const rect = $('minimap').getBoundingClientRect();
+    const fraction = (e.clientY - rect.top) / rect.height;
+    const row = Math.floor(fraction * totalVisualRows);
+    // Dispatch custom event for app to handle scrolling
+    document.dispatchEvent(new CustomEvent('minimap:navigate', { detail: { row } }));
+  });
+}
+
+/**
+ * Update the diff stats display and minimap.
+ * @param {Array} diffs - Run-length encoded diff entries
+ * @param {number} visRows - Total visual rows after alignment
+ */
+function updateDiffDisplay(diffs, visRows) {
+  diffEntries = diffs;
+  totalVisualRows = visRows;
+
+  // Count stats
+  let added = 0, removed = 0, changed = 0;
+  for (const d of diffs) {
+    if (d.type === 'added') added += d.count;
+    else if (d.type === 'removed') removed += d.count;
+    else if (d.type === 'changed') changed += d.count;
+  }
+
+  $('addCount').textContent = formatNumber(added);
+  $('removeCount').textContent = formatNumber(removed);
+  $('changeCount').textContent = formatNumber(changed);
+
+  // Update minimap
+  renderMinimap(diffs, visRows);
+}
+
+function renderMinimap(diffs, visRows) {
+  const minimap = $('minimap');
+  // Remove old markers (keep viewport indicator)
+  const viewport = $('minimapViewport');
+  minimap.innerHTML = '';
+  minimap.appendChild(viewport);
+
+  if (visRows === 0) return;
+
+  const mapHeight = minimap.clientHeight;
+  if (mapHeight === 0) return;
+
+  let visualRow = 0;
+  for (const d of diffs) {
+    if (d.type !== 'equal') {
+      const top = (visualRow / visRows) * mapHeight;
+      const height = Math.max(2, (d.count / visRows) * mapHeight);
+
+      const marker = document.createElement('div');
+      marker.className = `minimap-marker ${d.type === 'added' ? 'add' : d.type === 'removed' ? 'remove' : 'change'}`;
+      marker.style.top = top + 'px';
+      marker.style.height = height + 'px';
+      minimap.appendChild(marker);
+    }
+    visualRow += d.count;
+  }
+}
+
+/**
+ * Update the minimap viewport indicator based on scroll position.
+ * @param {number} scrollTop - Current scroll position
+ * @param {number} viewHeight - Visible height
+ */
+function updateMinimapViewport(scrollTop, viewHeight) {
+  if (totalVisualRows === 0) return;
+
+  const minimap = $('minimap');
+  const mapHeight = minimap.clientHeight;
+  const totalHeight = totalVisualRows * VirtualScroll.ROW_HEIGHT;
+
+  if (totalHeight === 0) return;
+
+  const vpTop = (scrollTop / totalHeight) * mapHeight;
+  const vpHeight = Math.max(10, (viewHeight / totalHeight) * mapHeight);
+
+  const vp = $('minimapViewport');
+  vp.style.top = vpTop + 'px';
+  vp.style.height = vpHeight + 'px';
+}
+
+function clearDiffDisplay() {
+  diffEntries = [];
+  totalVisualRows = 0;
+  $('addCount').textContent = '0';
+  $('removeCount').textContent = '0';
+  $('changeCount').textContent = '0';
+  const minimap = $('minimap');
+  const viewport = $('minimapViewport');
+  minimap.innerHTML = '';
+  minimap.appendChild(viewport);
+}
+
+// ---- js/status-bar.js ----
+/**
+ * Status bar — file stats, viewport position, diff summary.
+ */
+
+
+function initStatusBar() {
+  // Status bar is updated reactively by other modules
+}
+
+function updateStatus(leftText, rightText) {
+  $('statusLeft').textContent = leftText || '';
+  $('statusRight').textContent = rightText || '';
+}
+
+function updateFileStatus(panelA, panelB) {
+  const parts = [];
+  if (panelA && panelA.fileInfo) {
+    parts.push(`A: ${panelA.fileInfo.fileName} (${formatNumber(panelA.totalLines)} lines, ${formatBytes(panelA.fileInfo.fileSize)})`);
+  }
+  if (panelB && panelB.fileInfo) {
+    parts.push(`B: ${panelB.fileInfo.fileName} (${formatNumber(panelB.totalLines)} lines, ${formatBytes(panelB.fileInfo.fileSize)})`);
+  }
+  $('statusLeft').textContent = parts.join('  |  ') || 'Ready';
+}
+
+function updateViewportStatus(scrollRow, totalRows) {
+  if (totalRows === 0) {
+    $('statusRight').textContent = '';
+    return;
+  }
+  const endRow = Math.min(scrollRow + 50, totalRows);
+  $('statusRight').textContent = `Lines ${formatNumber(scrollRow + 1)} - ${formatNumber(endRow)} of ${formatNumber(totalRows)}`;
+}
+
+// ---- js/app.js ----
+/**
+ * App entry point — initializes all modules and wires them together.
+ */
+
+
+
+
+
+
+
+
+
+const isElectron = !!(window.logCompare && window.logCompare.openFile);
+
+let diffWorker = null;
+let lastDiffs = null;
+
+function init() {
+  // In browser mode, install the web file adapter
+  if (!isElectron) {
+    installWebAdapter();
+    // Prevent browser from opening dropped files
+    document.addEventListener('dragover', (e) => e.preventDefault());
+    document.addEventListener('drop', (e) => e.preventDefault());
+  } else {
+    document.body.classList.add('electron');
+  }
+  initTheme();
+  initStatusBar();
+  initDiffSummary();
+
+  // Side-by-side panels
+  const panels = initSideBySide({
+    onBothLoaded: () => runDiff(),
+    onDiffNavigate: (idx, total) => {
+      updateViewportStatus(idx, total);
+    },
+  });
+
+  // Search
+  initSearch({
+    onSearch: async (pattern, flags) => {
+      if (!pattern) {
+        // Clear search highlights
+        const { panelA, panelB } = getPanels();
+        panelA.setSearchHighlight(null);
+        panelB.setSearchHighlight(null);
+        return { A: [], B: [] };
+      }
+
+      const { panelA, panelB } = getPanels();
+      const results = { A: [], B: [] };
+
+      // Search via main process for full-file search
+      if (panelA.isLoaded()) {
+        results.A = await window.logCompare.searchLines(panelA.fileId, pattern, flags);
+      }
+      if (panelB.isLoaded()) {
+        results.B = await window.logCompare.searchLines(panelB.fileId, pattern, flags);
+      }
+
+      // Update highlights
+      const regex = getSearchRegex();
+      panelA.setSearchHighlight(regex);
+      panelB.setSearchHighlight(regex);
+
+      return results;
+    },
+  });
+
+  // Toolbar
+  initToolbar({
+    onLevelChange: (levels) => {
+      // For now, log level filtering is visual (CSS-based in render)
+      // Full filtering would rebuild filtered indices
+      const { panelA, panelB } = getPanels();
+      if (panelA.getVirtualScroll()) panelA.getVirtualScroll().invalidate();
+      if (panelB.getVirtualScroll()) panelB.getVirtualScroll().invalidate();
+    },
+    onDiffsOnlyChange: (enabled) => {
+      // If diffs only, filter alignment maps to only show diff rows
+      if (!lastDiffs) return;
+      if (enabled) {
+        applyDiffsOnlyFilter();
+      } else {
+        // Re-apply full alignment
+        applyDiffResults(lastDiffs);
+        const { panelA } = getPanels();
+        updateDiffDisplay(lastDiffs, panelA.totalVisualRows);
+      }
+    },
+  });
+
+  // File open buttons
+  $('btnOpenA').addEventListener('click', async () => {
+    try {
+      const result = await openFileA();
+      if (result) {
+        showOverlay('Indexing file...');
+        updateFileStatusFromPanels();
+      }
+    } finally {
+      hideOverlay();
+    }
+  });
+
+  $('btnOpenB').addEventListener('click', async () => {
+    try {
+      const result = await openFileB();
+      if (result) {
+        showOverlay('Indexing file...');
+        updateFileStatusFromPanels();
+      }
+    } finally {
+      hideOverlay();
+    }
+  });
+
+  // Theme toggle
+  $('btnTheme').addEventListener('click', toggleTheme);
+
+  // Diff navigation
+  $('btnPrevDiff').addEventListener('click', prevDiff);
+  $('btnNextDiff').addEventListener('click', nextDiff);
+
+  // Go to line dialog
+  $('gotoBtn').addEventListener('click', gotoLine);
+  $('gotoInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') gotoLine();
+    if (e.key === 'Escape') $('gotoDialog').classList.add('hidden');
+  });
+
+  // Menu commands from Electron main process (no-ops in browser)
+  if (isElectron) {
+    window.logCompare.onMenuOpenFile(async (panel) => {
+      showOverlay('Indexing file...');
+      try {
+        if (panel === 'A') await openFileA();
+        else await openFileB();
+        updateFileStatusFromPanels();
+      } finally {
+        hideOverlay();
+      }
+    });
+
+    window.logCompare.onMenuCloseFiles(() => {
+      closeAll();
+      clearDiffDisplay();
+      lastDiffs = null;
+      updateFileStatusFromPanels();
+    });
+
+    window.logCompare.onMenuFind(() => focusSearch());
+
+    window.logCompare.onMenuGotoLine(() => {
+      const dialog = $('gotoDialog');
+      dialog.classList.toggle('hidden');
+      if (!dialog.classList.contains('hidden')) {
+        $('gotoInput').focus();
+        $('gotoInput').select();
+      }
+    });
+
+    window.logCompare.onMenuToggleTheme(() => toggleTheme());
+  }
+
+  // Minimap navigation
+  document.addEventListener('minimap:navigate', (e) => {
+    const { row } = e.detail;
+    const { panelA } = getPanels();
+    const vs = panelA.getVirtualScroll();
+    if (vs) vs.scrollToRow(row);
+  });
+
+  // Search navigation
+  document.addEventListener('search:navigate', (e) => {
+    const { lineNum, panel } = e.detail;
+    const { panelA, panelB } = getPanels();
+    const target = panel === 'A' ? panelA : panelB;
+    target.scrollToLine(lineNum);
+  });
+
+  // Scroll listener for minimap viewport
+  $('scrollA').addEventListener('scroll', () => {
+    const { panelA } = getPanels();
+    if (panelA.isLoaded()) {
+      const scrollTop = $('scrollA').scrollTop;
+      const viewH = $('scrollA').clientHeight;
+      updateMinimapViewport(scrollTop, viewH);
+      const vs = panelA.getVirtualScroll();
+      if (vs) updateViewportStatus(vs.getScrollRow(), panelA.totalVisualRows);
+    }
+  }, { passive: true });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
+      e.preventDefault();
+      focusSearch();
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'g') {
+      e.preventDefault();
+      const dialog = $('gotoDialog');
+      dialog.classList.toggle('hidden');
+      if (!dialog.classList.contains('hidden')) {
+        $('gotoInput').focus();
+      }
+    }
+  });
+}
+
+async function runDiff() {
+  const { panelA, panelB } = getPanels();
+  if (!panelA.isLoaded() || !panelB.isLoaded()) return;
+
+  showOverlay('Computing diff...');
+
+  try {
+    // Create diff worker
+    if (diffWorker) diffWorker.terminate();
+    diffWorker = new Worker('workers/diff-worker.js');
+
+    const totalA = panelA.totalLines;
+    const totalB = panelB.totalLines;
+    const CHUNK_SIZE = 5000;
+
+    const allDiffs = [];
+    let offsetA = 0;
+    let offsetB = 0;
+
+    // For very large files, process in chunks
+    // For simplicity, we'll fetch all lines and diff at once if < 50k lines each
+    // Otherwise chunk it
+    const useChunked = totalA > 50000 || totalB > 50000;
+
+    if (!useChunked) {
+      // Fetch all lines
+      const [linesA, linesB] = await Promise.all([
+        window.logCompare.getLineRange(panelA.fileId, 0, totalA),
+        window.logCompare.getLineRange(panelB.fileId, 0, totalB),
+      ]);
+
+      updateOverlayMsg(`Diffing ${totalA.toLocaleString()} vs ${totalB.toLocaleString()} lines...`);
+
+      const diffs = await runDiffWorker(diffWorker, linesA, linesB, 0);
+      allDiffs.push(...diffs);
+    } else {
+      // Chunked diff — process CHUNK_SIZE lines at a time
+      const totalChunks = Math.ceil(Math.max(totalA, totalB) / CHUNK_SIZE);
+
+      for (let chunk = 0; chunk < totalChunks; chunk++) {
+        const startA = chunk * CHUNK_SIZE;
+        const endA = Math.min(startA + CHUNK_SIZE, totalA);
+        const startB = chunk * CHUNK_SIZE;
+        const endB = Math.min(startB + CHUNK_SIZE, totalB);
+
+        updateOverlayMsg(`Diffing chunk ${chunk + 1}/${totalChunks}...`);
+
+        const [linesA, linesB] = await Promise.all([
+          startA < totalA ? window.logCompare.getLineRange(panelA.fileId, startA, endA) : [],
+          startB < totalB ? window.logCompare.getLineRange(panelB.fileId, startB, endB) : [],
+        ]);
+
+        if (linesA.length === 0 && linesB.length === 0) break;
+
+        const chunkDiffs = await runDiffWorker(diffWorker, linesA, linesB, chunk);
+
+        // Adjust line numbers to global offsets
+        for (const d of chunkDiffs) {
+          if (d.lineA >= 0) d.lineA += startA;
+          if (d.lineB >= 0) d.lineB += startB;
+          allDiffs.push(d);
+        }
+      }
+    }
+
+    lastDiffs = allDiffs;
+    applyDiffResults(allDiffs);
+
+    // Update diff display
+    updateDiffDisplay(allDiffs, panelA.totalVisualRows);
+    updateFileStatusFromPanels();
+  } catch (err) {
+    console.error('Diff failed:', err);
+    updateOverlayMsg('Diff failed: ' + err.message);
+    await new Promise(r => setTimeout(r, 2000));
+  } finally {
+    hideOverlay();
+  }
+}
+
+function runDiffWorker(worker, linesA, linesB, chunkId) {
+  return new Promise((resolve, reject) => {
+    const handler = (e) => {
+      const msg = e.data;
+      if (msg.type === 'result' && msg.chunkId === chunkId) {
+        worker.removeEventListener('message', handler);
+        resolve(msg.diffs);
+      } else if (msg.type === 'progress' && msg.chunkId === chunkId) {
+        updateOverlayMsg(`Diffing... ${msg.percent}%`);
+      } else if (msg.type === 'error') {
+        worker.removeEventListener('message', handler);
+        reject(new Error(msg.message));
+      }
+    };
+    worker.addEventListener('message', handler);
+    worker.postMessage({ type: 'diff', linesA, linesB, chunkId });
+  });
+}
+
+function applyDiffsOnlyFilter() {
+  if (!lastDiffs) return;
+  const filteredDiffs = lastDiffs.filter(d => d.type !== 'equal');
+  applyDiffResults(filteredDiffs);
+  const { panelA } = getPanels();
+  updateDiffDisplay(filteredDiffs, panelA.totalVisualRows);
+}
+
+function gotoLine() {
+  const val = parseInt($('gotoInput').value, 10);
+  if (isNaN(val) || val < 1) return;
+  const { panelA } = getPanels();
+  panelA.scrollToLine(val - 1); // 0-based
+  $('gotoDialog').classList.add('hidden');
+}
+
+function showOverlay(msg) {
+  $('overlayMsg').textContent = msg || 'Loading...';
+  $('overlay').classList.remove('hidden');
+}
+
+function updateOverlayMsg(msg) {
+  $('overlayMsg').textContent = msg;
+}
+
+function hideOverlay() {
+  $('overlay').classList.add('hidden');
+}
+
+function updateFileStatusFromPanels() {
+  const { panelA, panelB } = getPanels();
+  updateFileStatus(panelA, panelB);
+}
+
+// Boot
+init();
+
+})();
+</script>
+</body>
+</html>
